@@ -1,5 +1,6 @@
-import os
-import glob
+import filecmp
+from pathlib import Path
+
 import pandas as pd
 import librosa
 import opensmile
@@ -18,13 +19,33 @@ def parse_ravdess_filename(filename):
       1: Repetition (01 or 02)
       1: Actor (01 to 24) -> This will be our 'pid'
     """
-    base = os.path.basename(filename)
-    parts = base.split(".")[0].split("-")
-    if len(parts) < 7:
+    parts = Path(filename).stem.split("-")
+    if len(parts) != 7:
         return None
 
-    emotion_code = int(parts[2])
-    actor_id = int(parts[6])
+    try:
+        (
+            modality,
+            vocal_channel,
+            emotion_code,
+            intensity,
+            statement,
+            repetition,
+            actor_id,
+        ) = (int(part) for part in parts)
+    except ValueError:
+        return None
+
+    if (
+        modality != 3
+        or vocal_channel != 1
+        or emotion_code not in range(1, 9)
+        or intensity not in (1, 2)
+        or statement not in (1, 2)
+        or repetition not in (1, 2)
+        or actor_id not in range(1, 25)
+    ):
+        return None
 
     # Map RAVDESS emotions to cognitive load / stress levels for testing our pipeline:
     # Neutral (1) & Calm (2) -> 'low' load/stress
@@ -45,15 +66,46 @@ def parse_ravdess_filename(filename):
 
 
 def main():
-    wav_files = glob.glob("**/*.wav", recursive=True)
+    data_dir = Path(__file__).resolve().parent / "dataset_ravdess"
+    wav_files = sorted(
+        data_dir.rglob("*.wav"), key=lambda path: (len(path.parts), str(path))
+    )
 
     if not wav_files:
         print(
-            "No RAVDESS .wav files found in the current directory or subdirectories. "
+            f"No RAVDESS .wav files found under {data_dir}. "
         )
         return
 
-    print(f"Found RAVDESS audio files: {len(wav_files)}")
+    recordings = {}
+    duplicate_count = 0
+    skipped_count = 0
+    for wav_path in wav_files:
+        meta = parse_ravdess_filename(wav_path.name)
+        if not meta:
+            skipped_count += 1
+            continue
+
+        recording_id = wav_path.name.lower()
+        if recording_id in recordings:
+            original_path = recordings[recording_id][0]
+            if not filecmp.cmp(original_path, wav_path, shallow=False):
+                raise ValueError(
+                    f"Conflicting audio files share RAVDESS recording name "
+                    f"{wav_path.name}: {original_path} and {wav_path}"
+                )
+            duplicate_count += 1
+            continue
+        recordings[recording_id] = (wav_path, meta)
+
+    wav_files = list(recordings.values())
+    if not wav_files:
+        print(f"No valid RAVDESS speech recordings found under {data_dir}.")
+        return
+
+    print(f"Found unique RAVDESS speech recordings: {len(wav_files)}")
+    print(f"Skipped duplicate recording paths: {duplicate_count}")
+    print(f"Skipped non-RAVDESS or non-speech WAV files: {skipped_count}")
 
     smile = opensmile.Smile(
         feature_set=opensmile.FeatureSet.eGeMAPSv02,
@@ -63,11 +115,7 @@ def main():
     all_features = []
 
     print("Extracting eGeMAPS features from RAVDESS audio files...")
-    for wav_path in tqdm(wav_files):
-        meta = parse_ravdess_filename(wav_path)
-        if not meta:
-            continue
-
+    for wav_path, meta in tqdm(wav_files):
         try:
             y, sr = librosa.load(wav_path, sr=None)
 
@@ -88,7 +136,7 @@ def main():
         ]
         final_df = final_df[cols]
 
-        output_csv = "voicecare_egemaps_dataset.csv"
+        output_csv = Path(__file__).resolve().parent / "voicecare_egemaps_dataset.csv"
         final_df.to_csv(output_csv, index=False)
         print(
             f"\nSuccessfully created: {output_csv} ({len(final_df)} rows, {final_df.shape[1]} columns)"

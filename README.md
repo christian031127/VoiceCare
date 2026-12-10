@@ -2,7 +2,7 @@
 
 VoiceCare is a university project prototype for exploring speech acoustics and estimating cognitive-load-related classes from an audio sample. It combines an eGeMAPS feature-extraction and model-evaluation pipeline with a FastAPI inference service and a React interface for uploading audio and viewing its acoustic profile.
 
-> **Scope and interpretation.** The project is motivated by literature around BESST and speech-based cognitive-load assessment, but the current baseline is not trained on BESST. Its experiments use acted emotional speech from RAVDESS and map emotion labels to `low`, `medium`, and `high` categories. This mapping validates the feature, evaluation, and application pipeline; it is not a clinical measure, a validated cognitive-load label, or a diagnosis of stress.
+> **Scope and interpretation.** The project is motivated by literature around BESST and speech-based cognitive-load assessment, but the current baseline is not trained on BESST. Its experiments use acted emotional speech from RAVDESS and map emotion labels to `low`, `medium`, and `high` categories as a proxy. RAVDESS does not provide direct cognitive-load or stress measurements, so this mapping validates the feature, evaluation, and application pipeline only; it is not a clinical measure, a validated cognitive-load label, or a diagnosis of stress.
 
 ## Project Overview and Methodological Context
 
@@ -12,7 +12,7 @@ The workflow has three parts:
 2. **Build a compact baseline dataset.** OpenSMILE extracts eGeMAPSv02 functionals from RAVDESS audio. RAVDESS actor IDs are kept as participant groups so that evaluation can hold out speakers.
 3. **Run an interactive demo.** A browser uploads an audio file to the API. The API extracts the same eGeMAPSv02 functionals used in training, returns a predicted class and class probabilities, and supplies acoustic data for the interface's visualizations.
 
-The current checked-in feature dataset has **2,880 recordings, 88 numeric acoustic features per recording, and 24 participant IDs**. The labels are derived from acted emotions, not directly measured cognitive load. Results should therefore be interpreted as a pipeline-validation baseline on this dataset only.
+The current checked-in feature dataset has **1,440 recordings, 88 numeric acoustic features per recording, and 24 participant IDs**. The labels are proxies derived from acted emotions, not directly measured cognitive load or stress. Results should therefore be interpreted as a pipeline-validation baseline on this dataset only.
 
 ## Repository Structure
 
@@ -62,13 +62,13 @@ VoiceCare/
 |---|---|
 | `01_speech_processing.ipynb` | Exploratory single-recording notebook. Loads a mono audio signal using `librosa` (defaults to the `libri1` example), reports duration/sample rate/sample count, and plots waveform with RMS energy, a Mel spectrogram, MFCCs, and \(F_0\) using `librosa.pyin`. It also forms a small table of time, RMS, \(F_0\), and the first MFCC. Set `AUDIO_FILE_PATH` in the notebook to analyze a different recording; `test_wav/libri1.wav` is included as a local example. These plots describe acoustic properties and are not a classifier or diagnosis. |
 | `02_egemaps_extraction.py` | One-sample extraction check. Loads librosa's built-in `libri1` example, processes the in-memory waveform with OpenSMILE `eGeMAPSv02` at `Functionals` level, and writes one row with 88 features to `voicecare_egemaps_baseline.csv`. It does not process RAVDESS files. |
-| `prepare_ravdess_features.py` | Dataset builder. Recursively searches for `.wav` files from the current working directory, parses RAVDESS-style names with `parse_ravdess_filename`, loads each recording with librosa, and extracts 88 OpenSMILE eGeMAPSv02 functionals. It preserves the actor number as `pid` and adds `cognitive_load`, then writes `voicecare_egemaps_dataset.csv`. Files that do not match the expected seven-part RAVDESS filename are skipped. |
+| `prepare_ravdess_features.py` | Dataset builder. Recursively searches `dataset_ravdess/` next to the script for WAV files, accepts valid RAVDESS audio speech filenames, and deduplicates repeated paths by recording filename before extraction. A repeated filename with different audio bytes is an error. It loads each unique recording with librosa, extracts 88 OpenSMILE eGeMAPSv02 functionals, preserves the actor number as `pid`, and adds the emotion-derived `cognitive_load` proxy before writing `voicecare_egemaps_dataset.csv`. Distinct filenames remain distinct recordings even if their audio bytes match. |
 | `03_cognitive_load_baseline.py` | Training and grouped evaluation. `load_dataset` reads the dataset, filters the configured class set, selects numeric acoustic features, and returns feature, label, and speaker-group data. `build_models` creates fold-safe imputation/scaling pipelines for three classifiers. `evaluate_models` creates grouped out-of-fold predictions, prints metrics, and saves confusion matrices under the active task folder. `train_and_save_best_model` selects the classifier with the highest macro F1 and refits it on all selected samples, saving `cognitive_load_model.pkl`. The current `TASK_TYPE` is `three_class`; supported values are `binary` and `three_class`. |
 | `run.py` | Development launcher and process supervisor. If `cognitive_load_model.pkl` is missing, it runs `03_cognitive_load_baseline.py`; it then reuses a responding backend or starts Uvicorn at `127.0.0.1:8000`, starts the Vite frontend at `127.0.0.1:5173`, monitors both processes, and stops processes it started when interrupted with Ctrl+C. It does not extract the dataset or install either Python or npm dependencies. |
-| `cognitive_load_model.pkl` | Serialized fitted scikit-learn pipeline used for API inference. The current artifact is an RBF SVM pipeline with median imputation and standardization, fitted for the three classes `high`, `low`, and `medium`. It is a model artifact, not source code. |
+| `cognitive_load_model.pkl` | Serialized fitted scikit-learn pipeline used for API inference. The current artifact is a Logistic Regression pipeline with median imputation and standardization, fitted for the three classes `high`, `low`, and `medium`. It is a model artifact, not source code. |
 | `voicecare_egemaps_baseline.csv` | One-row, 88-column eGeMAPSv02 `Functionals` output from the built-in `libri1` example. It is the output of `02_egemaps_extraction.py`, not the RAVDESS training set. |
-| `voicecare_egemaps_dataset.csv` | Current training/evaluation table: 2,880 rows and 90 columns (the `pid` and `cognitive_load` metadata columns plus 88 numeric features). Its current label counts are `low`: 576, `medium`: 768, and `high`: 1,536, across 24 participant IDs. |
-| `dataset_ravdess/` | Local RAVDESS actor audio directory used as the input to the feature-preparation script. It is listed in `.gitignore`, so the raw audio is not part of the tracked project files. The script expects this folder (or another directory containing the RAVDESS clips) to be under the working directory when run. |
+| `voicecare_egemaps_dataset.csv` | Current training/evaluation table: 1,440 rows and 90 columns (the `pid` and `cognitive_load` metadata columns plus 88 numeric features). Its label counts are `low`: 288, `medium`: 384, and `high`: 768, across 24 participant IDs (60 recordings each). |
+| `dataset_ravdess/` | Local RAVDESS actor audio directory used as the input to the feature-preparation script. It is listed in `.gitignore`, so the raw audio is not part of the tracked project files. The script scans this folder recursively, ignores non-speech/non-RAVDESS filenames, and skips repeated paths for the same recording filename. |
 | `test_wav/libri1.wav` | Local example audio file, useful for notebook exploration and manual API upload. It is not a RAVDESS-labeled training sample. |
 | `.gitignore` | Excludes virtual environments, generated frontend dependencies/build output, local environment files, and `dataset_ravdess/` raw audio. |
 
@@ -124,7 +124,9 @@ For the saved RAVDESS dataset, the classifier input is a numeric matrix, with on
 | Happy (3), sad (4) | `medium` |
 | Angry (5), fearful (6), disgusted (7), surprised (8) | `high` |
 
-This is an experimental proxy mapping from acted emotional expression. It should not be read as ground-truth cognitive load.
+This is an experimental proxy mapping from acted emotional expression. RAVDESS contains no direct cognitive-load or stress measurements, so these labels must not be read as ground truth for either construct.
+
+The local audio audit found 2,880 WAV paths: 1,440 filenames each appeared twice, once in the top-level actor folders and once under a nested `audio_speech_actors_01-24/` copy. All duplicate paths for the same filename had identical file bytes. All 2,880 files were RAVDESS audio speech (`03-01`); no song recordings or other valid modalities were included. One pair of different repetition filenames also has identical audio bytes, so both filename-distinct recordings are retained in the 1,440-row dataset.
 
 ### Evaluation design
 
@@ -142,21 +144,21 @@ Each model is evaluated with grouped out-of-fold predictions. The reported metri
 
 ### Experiment modes and saved results
 
-- **Binary (`low` vs. `high`):** samples labeled `medium` are deliberately excluded. The saved binary confusion matrices cover 2,112 recordings (576 `low`, 1,536 `high`).
-- **Three-class (`low`, `medium`, `high`):** all 2,880 current dataset rows are included. This is the mode selected in the checked-in training script, and the saved model artifact is three-class.
+- **Binary (`low` vs. `high`):** samples labeled `medium` are deliberately excluded. The saved binary confusion matrices cover 1,056 recordings (288 `low`, 768 `high`).
+- **Three-class (`low`, `medium`, `high`):** all 1,440 current dataset rows are included. This is the mode selected in the checked-in training script, and the saved model artifact is three-class.
 
 The table below reports the metrics corresponding to the checked-in grouped out-of-fold confusion matrices. Values are rounded to three decimal places.
 
 | Task | Model | Accuracy | Macro Precision | Macro Recall | Macro F1 |
 |---|---|---:|---:|---:|---:|
-| Binary | Logistic Regression | 0.895 | 0.865 | 0.872 | 0.869 |
-| Binary | SVM | 0.894 | 0.870 | 0.860 | 0.865 |
-| Binary | Random Forest | 0.897 | 0.879 | 0.854 | 0.866 |
-| Three-class | Logistic Regression | 0.670 | 0.634 | 0.629 | 0.631 |
-| Three-class | SVM | 0.682 | 0.642 | 0.632 | 0.634 |
-| Three-class | Random Forest | 0.664 | 0.609 | 0.601 | 0.592 |
+| Binary | Logistic Regression | 0.894 | 0.864 | 0.871 | 0.867 |
+| Binary | SVM | 0.894 | 0.872 | 0.857 | 0.864 |
+| Binary | Random Forest | 0.897 | 0.881 | 0.852 | 0.865 |
+| Three-class | Logistic Regression | 0.673 | 0.633 | 0.630 | 0.631 |
+| Three-class | SVM | 0.679 | 0.630 | 0.620 | 0.618 |
+| Three-class | Random Forest | 0.667 | 0.610 | 0.600 | 0.584 |
 
-The current three-class model artifact is the SVM: it has the highest three-class macro F1 among the displayed evaluations. Changing `TASK_TYPE` in `03_cognitive_load_baseline.py` and rerunning the script changes the experiment and replaces the same model output file.
+The current three-class model artifact is Logistic Regression: it has the highest three-class macro F1 among these evaluations. Changing `TASK_TYPE` in `03_cognitive_load_baseline.py` and rerunning the script changes the experiment and replaces the same model output file.
 
 ## Visualizations and Confusion Matrices
 
@@ -164,33 +166,33 @@ Each confusion matrix uses **true labels as rows** and **predicted labels as col
 
 ### Binary: `low` vs. `high`
 
-All three binary matrices show more correct predictions for `high` than `low`, consistent with the larger number of `high` samples. Logistic Regression makes slightly more `high`-to-`low` than `low`-to-`high` mistakes (120 vs. 102); SVM and Random Forest make more `low`-to-`high` mistakes (124 vs. 100 and 138 vs. 80, respectively).
+All three binary matrices show more correct predictions for `high` than `low`, consistent with the larger number of `high` samples. Logistic Regression makes 52 `low`-to-`high` and 60 `high`-to-`low` mistakes. SVM makes 65 and 47 such mistakes, respectively; Random Forest makes 71 and 38.
 
-**Logistic Regression** — 474 `low` and 1,416 `high` samples correctly classified.
+**Logistic Regression** — 236 `low` and 708 `high` samples correctly classified.
 
 ![Binary Logistic Regression grouped out-of-fold confusion matrix](binary/Logistic%20Regression_binary_confusion_matrix.png)
 
-**SVM** — 452 `low` and 1,436 `high` samples correctly classified.
+**SVM** — 223 `low` and 721 `high` samples correctly classified.
 
 ![Binary SVM grouped out-of-fold confusion matrix](binary/SVM_binary_confusion_matrix.png)
 
-**Random Forest** — 438 `low` and 1,456 `high` samples correctly classified.
+**Random Forest** — 217 `low` and 730 `high` samples correctly classified.
 
 ![Binary Random Forest grouped out-of-fold confusion matrix](binary/Random%20Forest_binary_confusion_matrix.png)
 
 ### Three-class: `low`, `medium`, and `high`
 
-Across all three matrices, `high` has the largest number of correct predictions and `medium` is the most difficult class. The dominant three-class error is `medium` being predicted as `high` (326, 346, and 472 recordings for Logistic Regression, SVM, and Random Forest respectively). Some `low` samples are also assigned to `medium`, while `low`-to-`high` errors are comparatively fewer.
+Across all three matrices, `high` has the largest number of correct predictions and `medium` is the most difficult class. The dominant three-class error is `medium` being predicted as `high` (162, 190, and 248 recordings for Logistic Regression, SVM, and Random Forest respectively). Some `low` samples are also assigned to `medium`, while `low`-to-`high` errors are comparatively fewer.
 
-**Logistic Regression** — the most common error is `medium` → `high` (326).
+**Logistic Regression** — the most common error is `medium` → `high` (162).
 
 ![Three-class Logistic Regression grouped out-of-fold confusion matrix](three_class/Logistic%20Regression_three_class_confusion_matrix.png)
 
-**SVM** — the most common error is `medium` → `high` (346).
+**SVM** — the most common error is `medium` → `high` (190).
 
 ![Three-class SVM grouped out-of-fold confusion matrix](three_class/SVM_three_class_confusion_matrix.png)
 
-**Random Forest** — the most common error is `medium` → `high` (472), with 180 `medium` samples correctly classified.
+**Random Forest** — the most common error is `medium` → `high` (248), with 74 `medium` samples correctly classified.
 
 ![Three-class Random Forest grouped out-of-fold confusion matrix](three_class/Random%20Forest_three_class_confusion_matrix.png)
 
@@ -231,7 +233,7 @@ To rebuild the RAVDESS feature dataset:
 python prepare_ravdess_features.py
 ```
 
-Run this from the repository root. The script recursively searches for WAV files under the current working directory, so provide the raw RAVDESS actor folders under `dataset_ravdess/` (or another subfolder) before running it. The raw folder is ignored by Git. The included `test_wav/libri1.wav` does not have a RAVDESS-style filename and is skipped.
+The script scans `dataset_ravdess/` next to itself, independent of the current working directory. Place the raw RAVDESS actor folders there before running it; the raw folder is ignored by Git. It accepts only valid audio-speech RAVDESS filenames and processes each recording filename once, even if duplicate folder copies are present.
 
 ### 3. Train and evaluate the baseline
 
