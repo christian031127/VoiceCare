@@ -46,7 +46,7 @@ Write clearly, concisely, and professionally for clinicians and researchers.
 Return exactly these four sections:
 1. Executive Assessment
 2. Key Acoustic and Model Indicators
-3. Confidence, Limitations & Caveats
+3. Confidence, Limitations and Caveats
 4. Recommended Next Steps
 Include the research/prototype disclaimer and recommend human review and
 validation against appropriate data. Do not present this output as a diagnosis."""
@@ -378,10 +378,10 @@ def _mock_summary(sensory_payload: Mapping[str, Any]) -> str:
         "1. Executive Assessment\n"
         f"The model estimated the proxy class **{prediction}**. This is an "
         "experimental output, not a clinical finding.\n\n"
-        "2. Key Acoustic & Model Indicators\n"
+        "2. Key Acoustic and Model Indicators\n"
         f"- Class probabilities: {json.dumps(probabilities, sort_keys=True)}\n"
         f"{indicators}\n\n"
-        "3. Confidence, Limitations & Caveats\n"
+        "3. Confidence, Limitations and Caveats\n"
         "These probabilities are model outputs, not clinical certainty. The "
         f"baseline uses RAVDESS acted-emotion labels as proxies. {DISCLAIMER}\n\n"
         "4. Recommended Next Steps\n"
