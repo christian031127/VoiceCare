@@ -21,6 +21,7 @@ VoiceCare/
 ├── 01_speech_processing.ipynb
 ├── 02_egemaps_extraction.py
 ├── 03_cognitive_load_baseline.py
+├── 04_llm_assistant.py
 ├── prepare_ravdess_features.py
 ├── run.py
 ├── cognitive_load_model.pkl
@@ -64,6 +65,7 @@ VoiceCare/
 | `02_egemaps_extraction.py` | One-sample extraction check. Loads librosa's built-in `libri1` example, processes the in-memory waveform with OpenSMILE `eGeMAPSv02` at `Functionals` level, and writes one row with 88 features to `voicecare_egemaps_baseline.csv`. It does not process RAVDESS files. |
 | `prepare_ravdess_features.py` | Dataset builder. Recursively searches `dataset_ravdess/` next to the script for WAV files, accepts valid RAVDESS audio speech filenames, and deduplicates repeated paths by recording filename before extraction. A repeated filename with different audio bytes is an error. It loads each unique recording with librosa, extracts 88 OpenSMILE eGeMAPSv02 functionals, preserves the actor number as `pid`, and adds the emotion-derived `cognitive_load` proxy before writing `voicecare_egemaps_dataset.csv`. Distinct filenames remain distinct recordings even if their audio bytes match. |
 | `03_cognitive_load_baseline.py` | Training and grouped evaluation. `load_dataset` reads the dataset, filters the configured class set, selects numeric acoustic features, and returns feature, label, and speaker-group data. `build_models` creates fold-safe imputation/scaling pipelines for three classifiers. `evaluate_models` creates grouped out-of-fold predictions, prints metrics, and saves confusion matrices under the active task folder. `train_and_save_best_model` selects the classifier with the highest macro F1 and refits it on all selected samples, saving `cognitive_load_model.pkl`. The current `TASK_TYPE` is `three_class`; supported values are `binary` and `three_class`. |
+| `04_llm_assistant.py` | Optional reporting layer. Aligns audio or an existing feature row to the saved model's eGeMAPSv02 columns, reports its prediction and class probabilities with selected acoustic descriptors, and generates a structured report using OpenAI, Gemini, or an offline mock. Includes decoding experiments and JSONL chat-format SFT export helpers. |
 | `run.py` | Development launcher and process supervisor. If `cognitive_load_model.pkl` is missing, it runs `03_cognitive_load_baseline.py`; it then reuses a responding backend or starts Uvicorn at `127.0.0.1:8000`, starts the Vite frontend at `127.0.0.1:5173`, monitors both processes, and stops processes it started when interrupted with Ctrl+C. It does not extract the dataset or install either Python or npm dependencies. |
 | `cognitive_load_model.pkl` | Serialized fitted scikit-learn pipeline used for API inference. The current artifact is a Logistic Regression pipeline with median imputation and standardization, fitted for the three classes `high`, `low`, and `medium`. It is a model artifact, not source code. |
 | `voicecare_egemaps_baseline.csv` | One-row, 88-column eGeMAPSv02 `Functionals` output from the built-in `libri1` example. It is the output of `02_egemaps_extraction.py`, not the RAVDESS training set. |
@@ -244,6 +246,47 @@ python 03_cognitive_load_baseline.py
 ```
 
 It reads `voicecare_egemaps_dataset.csv`, prints the grouped out-of-fold metrics, updates the task's confusion-matrix PNGs, and writes the best full-data pipeline to `cognitive_load_model.pkl`. To run the binary task instead, change `TASK_TYPE` from `"three_class"` to `"binary"` in the script and rerun it; `medium` rows are excluded in binary mode. The script requires at least two participant IDs and both required target classes in the selected task.
+
+### Optional: generate a grounded assistant report
+
+The assistant is offline by default when no provider key is configured. Inspect
+the feature payload and exact prompts without making an API call:
+
+```powershell
+python 04_llm_assistant.py --audio test_wav\libri1.wav --dry-run
+python 04_llm_assistant.py --csv voicecare_egemaps_dataset.csv --row-index 0
+```
+
+For hosted reports, set `OPENAI_API_KEY` and pass `--provider openai`, or set
+`GEMINI_API_KEY` (or `GOOGLE_API_KEY`) and pass `--provider gemini`. The SDKs
+are optional and must be installed separately (`openai` or `google-genai`).
+Compare decoding settings and save reports to JSON or Markdown with
+`--experiment --experiment-output decoding_experiment.md`.
+
+The report is strictly a research/prototype estimate: the current model uses
+RAVDESS acted-emotion labels as proxy classes, is not validated on BESST, and
+does not provide a clinical diagnosis. Once appropriately governed and
+clinically validated examples are available, `build_sft_training_example` and
+`export_sft_dataset` can prepare reviewed chat-format SFT data. SFT or LoRA can
+align style and terminology but does not establish clinical validity.
+
+To optionally call the helper from an existing backend endpoint, where
+`features` is the aligned one-row eGeMAPSv02 DataFrame and `model` is the
+loaded pipeline:
+
+```python
+from importlib import import_module
+
+assistant = import_module("04_llm_assistant")
+sensory_payload = assistant.build_sensory_input(features, model)
+summary = assistant.generate_assistant_summary(
+    sensory_payload,
+    config=assistant.AgentConfig(provider="mock"),
+)
+```
+
+Select an API provider in `AgentConfig` and configure its key only when the
+backend is intentionally allowed to make external requests.
 
 ### 4. Start the API
 

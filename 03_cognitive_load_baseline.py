@@ -37,7 +37,7 @@ GROUP_COLUMN = "pid"
 TARGET_COLUMN = "cognitive_load"
 RANDOM_STATE = 42
 MAX_FOLDS = 5
-TASK_TYPE = "three_class"  # Choose "binary" or "three_class".
+TASK_TYPE = "binary"  # Choose "binary" or "three_class".
 MODEL_OUTPUT_PATH = Path(__file__).with_name("cognitive_load_model.pkl")
 
 TASK_CLASSES = {
